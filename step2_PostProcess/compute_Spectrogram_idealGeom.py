@@ -781,6 +781,7 @@ def prepare_plot_xaxis(spectrogram_data, Q_phases, spectral_analysis_params, pip
     Compute x-axis arrays for spectral analysis plots.
     Returns x_vals, x_lim, x_label, x_phases in either flow-rate or Reynolds-number units.
     """
+    bins = spectrogram_data["bins"]
     bins_Q = spectral_analysis_params["ramp_slope"] * spectrogram_data["bins"] + spectral_analysis_params["ramp_offset"]
 
     plots_xaxis_var   = spectral_analysis_params.get("plots_xaxis_var")
@@ -793,12 +794,20 @@ def prepare_plot_xaxis(spectrogram_data, Q_phases, spectral_analysis_params, pip
         x_cut    = flowrate_mLs_to_reynolds(spectral_analysis_params["flowrate_cut"], density, dynamic_viscosity, pipe_diameter)
         x_phases = flowrate_mLs_to_reynolds(Q_phases,                                density, dynamic_viscosity, pipe_diameter)
         x_label  = "Inlet Reynolds number"
-    else:
+
+    elif plots_xaxis_var == "flowrate":
         x_vals   = bins_Q
         x_min    = spectral_analysis_params["flowrate_min"]
         x_cut    = spectral_analysis_params["flowrate_cut"]
         x_phases = Q_phases
         x_label  = "Flow rate (mL/s)"
+
+    else:
+        x_vals   = bins
+        x_min    = None
+        x_cut    = None
+        x_phases = Q_phases
+        x_label  = "Time (ms)"
 
     return x_vals, x_min, x_cut, x_label, x_phases
 
@@ -864,7 +873,8 @@ def plot_spectrogram_and_metrics(output_folder_imgs, case_name, spectrogram_data
 
     #------- Common x-axis settings
     for a in ax:
-        a.set_xlim([x_min,x_cut])
+        if x_min is not None and x_cut is not None:
+            a.set_xlim([x_min, x_cut])
         a.tick_params(direction='in')
         #a.set_xlabel(x_label, fontweight='bold', labelpad=10)
     ax[2].set_xlabel(x_label, fontweight='bold', fontsize=font_size, labelpad=10)
@@ -1029,7 +1039,8 @@ def make_spectrogram_sweep_video(
         pcm = ax_spec.pcolormesh(x_vals, spec_filt['freqs'], spec_filt['power_avg_dB'], shading='gouraud', cmap='inferno')
         pcm.set_clim(spectral_analysis_params['SPL_db_min'], spectral_analysis_params['SPL_db_max'])
         ax_spec.set_ylim([0, freq_ylim])
-        ax_spec.set_xlim([x_min_plot, x_cut])
+        if x_min_plot is not None and x_cut is not None:
+            ax_spec.set_xlim([x_min_plot, x_cut])
         ax_spec.set_ylabel('Frequency (Hz)', fontweight='bold', fontsize=14)
         ax_spec.set_xlabel(x_label,          fontweight='bold', fontsize=14)
         ax_spec.tick_params(direction='in', labelsize=11)
@@ -1192,7 +1203,7 @@ def parse_args():
     ap.add_argument("--power_SPL_db_max",    type=float, default=120.0,      help="Upper SPL power limit for spectrogram colormap in dB (default: 120)")
     ap.add_argument("--ramp_slope",          type=float, default=2.0,        help="Slope of the flow-rate ramp [mL/s]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
     ap.add_argument("--ramp_offset",         type=float, default=2.0,        help="Offset of the flow-rate ramp [mL/s2]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
-    ap.add_argument("--plots_xaxis_variable",type=str,   default="reynolds", choices=["flowrate", "reynolds"], help="X-axis for spectral plots: 'flowrate' (mL/s) or 'reynolds' (inlet Re number). (default: flowrate)")
+    ap.add_argument("--plots_xaxis_variable",type=str,   default=None,       choices=["flowrate", "reynolds", "time"], help="X-axis for spectral plots: 'flowrate' (mL/s), 'reynolds' (inlet Re number), or 'time' (ms). (default: time)")
     return ap.parse_args()
 
 

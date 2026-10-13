@@ -239,9 +239,9 @@ def read_mesh_info(mesh_info_path, boundary_key):
         flowrates[-1] = 1.0 - sum(flowrates[:-1])
 
     # print the summary
-    for i, flow_value in enumerate(flowrates):
-        if mpi_rank == 0 and boundary_key == '<INLETS>':  print ('Inlet  id:', boundary_ids[i], ' flowrate (mL/s):', flow_value)
-        if mpi_rank == 0 and boundary_key == '<OUTLETS>': print ('Outlet id:', boundary_ids[i], ' flowrate ratio:', flow_value)
+    # for i, flow_value in enumerate(flowrates):
+    #     if mpi_rank == 0 and boundary_key == '<INLETS>':  print ('Inlet  id:', boundary_ids[i], ' flowrate (mL/s):', flow_value)
+    #     if mpi_rank == 0 and boundary_key == '<OUTLETS>': print ('Outlet id:', boundary_ids[i], ' flowrate ratio:', flow_value)
 
 
     return boundary_ids, flowrates, areas, waveform_tags
@@ -652,17 +652,25 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
     # 1. Inlet BCs
     inlet_ids_count = len(inlet_ids)
+
+    # Printing info to the log
     if mpi_rank == 0:
+        bc_type = NS_parameters['inlet_BC_type']
         if NS_parameters['noise_y'] or NS_parameters['noise_z']:
-            print(f'Inlet BC type is {NS_parameters["inlet_BC_type"]} and NOISY (noise_y={NS_parameters["noise_y"]}, noise_z={NS_parameters["noise_z"]}, sigma={NS_parameters["noise_sigma"]})\n')
+            print(f'Inlet BC type is {bc_type} and NOISY (noise_y={NS_parameters["noise_y"]}, noise_z={NS_parameters["noise_z"]}, sigma={NS_parameters["noise_sigma"]})\n')
         else:
-            print(f'Inlet BC type is {NS_parameters["inlet_BC_type"]} and CLEAN (no Gaussian noise)\n')
+            print(f'Inlet BC type is {bc_type} and CLEAN (no Gaussian noise)\n')
 
-        print ('Inlet BC type is:', NS_parameters['inlet_BC_type'])
-        #print('Inlet', 'BCs' if inlet_ids_count > 1 else 'BC', 'on boundaries:' if inlet_ids_count > 1 else 'on boundary', inlet_ids)
-        firststr = '    %8s    %-12s    %10s    %15s    %6s'%('inlet_id','wave_form','period(ms)','flowrate(mL/s)','cells')
+        print(f'Inlet BCs on boundaries:{inlet_ids}')
+        if bc_type == 'pulsatile':
+            firststr = '    %8s    %-12s    %10s    %15s    %6s' % ('inlet_id', 'wave_form', 'period(ms)', 'flowrate(mL/s)', 'cells')
+        elif bc_type == 'ramp':
+            firststr = '    %8s    %14s    %12s    %6s' % ('inlet_id', 'slope(mL/s/s)', 'offset(mL/s)', 'cells')
+        elif bc_type == 'constant':
+            firststr = '    %8s    %14s    %6s' % ('inlet_id', 'Q_target(mL/s)', 'cells')
+        else:
+            firststr = '    %8s    %6s' % ('inlet_id', 'cells')
         secondstr = 'Inlets & Outlets Information\n'+'  id   %-45s  %-45s   %-12s   %-12s'%('center','normal','radius','area')
-
   
     inlets = []
     inout_area = {}
@@ -681,33 +689,41 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
         # Option1: Pulsatile Womersley
         if NS_parameters['inlet_BC_type'] == 'pulsatile': #if waveform_filename[0:3] == 'FC_':
-            if mpi_rank == 0: print ('- loading inflow wave form:', waveform_filename)
-            inlet_i = Womersley.make_womersley_bcs_2(NS_namespace["period"], Q_means[i], waveform_filename, mesh, nu, tmp_a, tmp_c, tmp_r, tmp_n, velocity_degree, flat_profile_at_intlet_bc)
+            #if mpi_rank == 0: print ('- loading inflow wave form:', waveform_filename)
+            inlet_velocity = Womersley.make_womersley_bcs_2(NS_namespace["period"], Q_means[i], waveform_filename, mesh, nu, tmp_a, tmp_c, tmp_r, tmp_n, velocity_degree, flat_profile_at_intlet_bc)
 
         # Option2: Ramp inflow (linearly increasing)
         elif NS_parameters['inlet_BC_type'] == 'ramp':
             Q_inflow = ramp_inflowrate(t, NS_parameters['ramp_slope'], NS_parameters['ramp_offset'])
 
-            #inlet_i = poiseuille_inlet_velocity(mesh, ds_inlet, Q_inflow)
-            inlet_i = poiseuille_inlet_velocity_xaxis(mesh, ds_inlet, Q_inflow)
+            #inlet_velocity = poiseuille_inlet_velocity(mesh, ds_inlet, Q_inflow)
+            inlet_velocity = poiseuille_inlet_velocity_xaxis(mesh, ds_inlet, Q_inflow)
 
         # Option3: Constant flowrate (steady)
         elif NS_parameters['inlet_BC_type'] == 'constant':
             Q_inflow = constant_inflowrate(t, NS_parameters['Qin_constant_mLs'])
-            inlet_i = poiseuille_inlet_velocity_xaxis(mesh, ds_inlet, Q_inflow)
+            inlet_velocity = poiseuille_inlet_velocity_xaxis(mesh, ds_inlet, Q_inflow)
 
         else:
             if mpi_rank == 0: print (f'<inlet_BC_type> not recognized. Choose from: [pulsatile, ramp, constant].')
        
-        inlets.append(inlet_i)
-        bci = [DirichletBC(V, ilt, boundary_markers, inlet_ids[i]) for ilt in inlet_i]
+        inlets.append(inlet_velocity)
+        bci = [DirichletBC(V, velocity_component, boundary_markers, inlet_ids[i]) for velocity_component in inlet_velocity]
         for j in range(3): bc_inlet_u[j].append(bci[j])
 
         count = len( bci[0].get_boundary_values() )
         inout_area[inlet_ids[i]] = tmp_a
         
+        # For printing to log
         if mpi_rank == 0:
-            firststr += "\n    %8d    %-12s    %10g    %15.8g    %6d"%(inlet_ids[i], waveform_filename, NS_namespace["period"], Q_means[i], count)
+            if bc_type == 'pulsatile':
+                firststr += "\n    %8d    %-12s    %10g    %15.8g    %6d" % (inlet_ids[i], waveform_filename, NS_namespace["period"], Q_means[i], count)
+            elif bc_type == 'ramp':
+                firststr += "\n    %8d    %14g    %12g    %6d" % (inlet_ids[i], NS_parameters['ramp_slope'], NS_parameters['ramp_offset'], count)
+            elif bc_type == 'constant':
+                firststr += "\n    %8d    %14g    %6d" % (inlet_ids[i], NS_parameters['Qin_constant_mLs'], count)
+            else:
+                firststr += "\n    %8d    %6d" % (inlet_ids[i], count)
             secondstr += "\nI %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( inlet_ids[i], tuple2str(tmp_c), tuple2str(tmp_n), tmp_r, tmp_a)
 
     NS_expressions["inlet"] = inlets
@@ -744,10 +760,20 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
     # 3. Outlet BCs
     outlet_ids_count = len(outlet_ids)
     bc_p = []
+    # if mpi_rank == 0:
+    #     print(f'Outlet BCs on boundaries: {outlet_ids}')
+    #     #print('Outlet', 'BCs' if outlet_ids_count > 1 else 'BC', 'on boundaries:' if outlet_ids_count > 1 else 'on boundary', outlet_ids)
+    #     print("    outlet_id    mass_flow_ratio      cells")
+
+    # For printing to log
     if mpi_rank == 0:
-        print(f'Outlet BCs on boundaries: {outlet_ids}')
-        #print('Outlet', 'BCs' if outlet_ids_count > 1 else 'BC', 'on boundaries:' if outlet_ids_count > 1 else 'on boundary', outlet_ids)
-        print("    outlet_id    mass_flow_ratio      cells")
+        if not_zero_pressure_outlets:
+            print(f'Outlet BCs on boundaries: {outlet_ids}')
+            print("    outlet_id    mass_flow_ratio      cells")
+        else:
+            print(f'Outlet BCs: zero-pressure on boundaries {outlet_ids}')
+    
+    # Loop over outlets
     for i, ind in enumerate(outlet_ids):
         tmp_a, tmp_c, tmp_r, tmp_n = Womersley.compute_boundary_geometry_acrn(mesh, dS[outlet_ids[i]], normals)
         inout_area[ind] = tmp_a
@@ -765,7 +791,8 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         bc_p.append(bc)
         NS_expressions[ind] = outflow
         count  = len(bc.get_boundary_values())
-        if mpi_rank == 0: print(' '*8, '%4d    %14.12f    %8d'%(ind, p_initial, count))
+
+        #if mpi_rank == 0: print(' '*8, '%4d    %14.12f    %8d'%(ind, p_initial, count))
 
     if mpi_rank == 0: print(secondstr)
 
