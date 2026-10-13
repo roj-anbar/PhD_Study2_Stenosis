@@ -121,7 +121,7 @@ python compute_Spectrogram_idealGeom.py \
     --output_folder         "$SCRATCH/My_Projects/Study2_stenosis/cases/case0_eccStenosis/modelOwais/step2_PostProcess" \
     --spec_regions_csv      "$SCRATCH/My_Projects/Study2_stenosis/cases/case0_eccStenosis/modelOwais/step2_PostProcess/configs/eccStenosis_spectrogram_regions.csv" \
     --spec_quantity         "wallpressure" \
-    --window_length         2732 \
-    --power_SPL_db_min      0     
-    
+    --window_length         2732
+   
+#--power_SPL_db_min      0      
 #--plots_xaxis_variable  "flowrate"

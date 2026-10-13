@@ -612,8 +612,9 @@ def filter_raw_spectrogram(spectrogram_data, spectral_analysis_params):
     # Apply both masks simultaneously
     power_filt = power_avg_dB[np.ix_(mask_freq, mask_Q)]
 
-    # Clamp values below the dB floor
-    power_filt[power_filt < cutoff_db] = cutoff_db
+    # Clamp values below the dB floor (skip if cutoff_db not set)
+    if cutoff_db is not None:
+        power_filt[power_filt < cutoff_db] = cutoff_db
 
 
     # Save the filtered fields to a similar structure as raw spectrogram
@@ -804,10 +805,10 @@ def prepare_plot_xaxis(spectrogram_data, Q_phases, spectral_analysis_params, pip
 
     else:
         x_vals   = bins
-        x_min    = None
-        x_cut    = None
+        x_min    = 1
+        x_cut    = 4
         x_phases = Q_phases
-        x_label  = "Time (ms)"
+        x_label  = "Time (s)"
 
     return x_vals, x_min, x_cut, x_label, x_phases
 
@@ -1192,14 +1193,14 @@ def parse_args():
 
 
     # Spectral analysis and visualization parameters
-    ap.add_argument("--cutoff_db",           type=float, default=0.0,      help="Minimum dB floor for visualization")
+    ap.add_argument("--cutoff_db",           type=float, default=None,       help="Minimum dB floor for visualization (omit to disable clamping)")
     ap.add_argument("--freq_low",            type=float, default=100,        help="Upper threshold for low-frequency band in Hz (default: 100 Hz)")
     ap.add_argument("--freq_mid",            type=float, default=1000,       help="Upper threshold for mid-frequency band in Hz (default: 1000 Hz)")
     ap.add_argument("--freq_max",            type=float, default=5000,       help="Maximum frequency to filter spectrogram in Hz (default: 5000 Hz)")
     ap.add_argument("--flowrate_min",        type=float, default=2.0,        help="Lower inlet flowrate limit for analysis window in mL/s (default: 2.0)")
     ap.add_argument("--flowrate_max",        type=float, default=10.0,       help="Upper inlet flowrate limit for analysis window in mL/s (default: 10.0)")
     ap.add_argument("--flowrate_cut",        type=float, default=8.0,        help="Upper inlet flowrate limit for figures in mL/s (default: 8.0)")
-    ap.add_argument("--power_SPL_db_min",    type=float, default=20.0,       help="Lower SPL power limit for spectrogram colormap in dB (default: 20)")
+    ap.add_argument("--power_SPL_db_min",    type=float, default=0.0,       help="Lower SPL power limit for spectrogram colormap in dB (default: 20)")
     ap.add_argument("--power_SPL_db_max",    type=float, default=120.0,      help="Upper SPL power limit for spectrogram colormap in dB (default: 120)")
     ap.add_argument("--ramp_slope",          type=float, default=2.0,        help="Slope of the flow-rate ramp [mL/s]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
     ap.add_argument("--ramp_offset",         type=float, default=2.0,        help="Offset of the flow-rate ramp [mL/s2]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
