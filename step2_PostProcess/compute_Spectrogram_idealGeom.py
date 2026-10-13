@@ -428,7 +428,7 @@ def short_time_fourier(data,
     return freqs, bins, Z
 
 def power_to_db(power_linear, power_ref):
-    power_db = 10.0 * np.log10(power_avg / power_ref)
+    power_db = 10.0 * np.log10(power_linear / power_ref)
 
     return power_db
 
@@ -758,6 +758,7 @@ def classify_spectrogram_phases(spectrogram_data, spectral_analysis_params):
     ramp_offset  = spectral_analysis_params.get("ramp_offset")
     cutoff_db    = spectral_analysis_params.get("cutoff_db")
     pressure_ref = spectral_analysis_params.get("pressure_ref")
+    activity_threshold_db = spectral_analysis_params.get("activity_threshold_db")
 
     bins        = spectrogram_data['bins']
     freqs       = spectrogram_data['freqs']
@@ -790,7 +791,7 @@ def classify_spectrogram_phases(spectrogram_data, spectral_analysis_params):
     Q_phases = np.full(3, np.nan) # Initialize Qphases as NaNs
 
     # PHASE 1: First rise in midFreq power
-    idx_nonzero_midFreq_power = np.where(spectral_metrics['mean_power_midFreq'] > 0.1)[0] # array of indices of positive midFreq powers
+    idx_nonzero_midFreq_power = np.where(spectral_metrics['mean_power_midFreq_db'] > activity_threshold_db)[0] # array of indices of positive midFreq powers
     #idx_nonzero_spectral_centroid = np.where(spectral_metrics['centroid_freq'] > 1)[0]  # array of indices of positive spectral centroid
 
     if len(idx_nonzero_midFreq_power) > 0:
@@ -798,7 +799,7 @@ def classify_spectrogram_phases(spectrogram_data, spectral_analysis_params):
         #Q_phases[0] = bins_Q[idx_nonzero_spectral_centroid[0]]  # first rise in centroid
 
     # PHASE 2: First rise in highFreq power
-    idx_nonzero_highFreq_power = np.where(spectral_metrics['mean_power_highFreq'] > 0.1)[0] # array of indices of positive highFreq powers
+    idx_nonzero_highFreq_power = np.where(spectral_metrics['mean_power_highFreq_db'] > activity_threshold_db)[0] # array of indices of positive highFreq powers
 
     if len(idx_nonzero_highFreq_power) > 0:
         Q_phases[1] = bins_Q[idx_nonzero_highFreq_power[0]] # first rise in power
@@ -1235,19 +1236,20 @@ def parse_args():
 
 
     # Spectral analysis and visualization parameters
-    ap.add_argument("--cutoff_db",           type=float, default=None,       help="Minimum dB floor for visualization (omit to disable clamping)")
-    ap.add_argument("--pressure_ref",        type=float, default=2e-5,       help="Reference pressure for SPL dB conversion [Pa] (default: 2e-5 Pa, standard acoustic reference)")
-    ap.add_argument("--freq_low",            type=float, default=100,        help="Upper threshold for low-frequency band in Hz (default: 100 Hz)")
-    ap.add_argument("--freq_mid",            type=float, default=1000,       help="Upper threshold for mid-frequency band in Hz (default: 1000 Hz)")
-    ap.add_argument("--freq_max",            type=float, default=3000,       help="Maximum frequency to filter spectrogram in Hz (default: 5000 Hz)")
-    ap.add_argument("--flowrate_min",        type=float, default=None,        help="Lower inlet flowrate limit for analysis window in mL/s (default: 2.0)")
-    ap.add_argument("--flowrate_max",        type=float, default=None,       help="Upper inlet flowrate limit for analysis window in mL/s (default: 10.0)")
-    ap.add_argument("--flowrate_cut",        type=float, default=8.0,        help="Upper inlet flowrate limit for figures in mL/s (default: 8.0)")
-    ap.add_argument("--power_SPL_db_min",    type=float, default=0.0,       help="Lower SPL power limit for spectrogram colormap in dB (default: 20)")
-    ap.add_argument("--power_SPL_db_max",    type=float, default=120.0,      help="Upper SPL power limit for spectrogram colormap in dB (default: 120)")
-    ap.add_argument("--ramp_slope",          type=float, default=2.0,        help="Slope of the flow-rate ramp [mL/s]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
-    ap.add_argument("--ramp_offset",         type=float, default=2.0,        help="Offset of the flow-rate ramp [mL/s2]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
-    ap.add_argument("--plots_xaxis_variable",type=str,   default=None,       choices=["flowrate", "reynolds", "time"], help="X-axis for spectral plots: 'flowrate' (mL/s), 'reynolds' (inlet Re number), or 'time' (ms). (default: time)")
+    ap.add_argument("--cutoff_db",             type=float, default=None,       help="Minimum dB floor for visualization (omit to disable clamping)")
+    ap.add_argument("--activity_threshold_db", type=float, default=0.0,        help="Minimum dB floor to detect spectral activity.")
+    ap.add_argument("--pressure_ref",          type=float, default=2e-5,       help="Reference pressure for dB SPL conversion [Pa] (default: 2e-5 Pa, lowest threshold for human hearing)")
+    ap.add_argument("--freq_low",              type=float, default=100,        help="Upper threshold for low-frequency band in Hz (default: 100 Hz)")
+    ap.add_argument("--freq_mid",              type=float, default=1000,       help="Upper threshold for mid-frequency band in Hz (default: 1000 Hz)")
+    ap.add_argument("--freq_max",              type=float, default=3000,       help="Maximum frequency to filter spectrogram in Hz (default: 5000 Hz)")
+    ap.add_argument("--flowrate_min",          type=float, default=None,       help="Lower inlet flowrate limit for analysis window in mL/s (default: 2.0)")
+    ap.add_argument("--flowrate_max",          type=float, default=None,       help="Upper inlet flowrate limit for analysis window in mL/s (default: 10.0)")
+    ap.add_argument("--flowrate_cut",          type=float, default=8.0,        help="Upper inlet flowrate limit for figures in mL/s (default: 8.0)")
+    ap.add_argument("--power_SPL_db_min",      type=float, default=0.0,        help="Lower SPL power limit for spectrogram colormap in dB (default: 20)")
+    ap.add_argument("--power_SPL_db_max",      type=float, default=120.0,      help="Upper SPL power limit for spectrogram colormap in dB (default: 120)")
+    ap.add_argument("--ramp_slope",            type=float, default=2.0,        help="Slope of the flow-rate ramp [mL/s]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
+    ap.add_argument("--ramp_offset",           type=float, default=2.0,        help="Offset of the flow-rate ramp [mL/s2]: Q = ramp_slope * t + ramp_offset (default: 2.0)")
+    ap.add_argument("--plots_xaxis_variable",  type=str,   default=None,       choices=["flowrate", "reynolds", "time"], help="X-axis for spectral plots: 'flowrate' (mL/s), 'reynolds' (inlet Re number), or 'time' (ms). (default: time)")
     return ap.parse_args()
 
 
@@ -1289,21 +1291,22 @@ def main():
         "detrend": args.detrend}
     
     spectral_analysis_params = {
-        "cutoff_db":         args.cutoff_db,
-        "freq_low":          args.freq_low,
-        "freq_mid":          args.freq_mid,
-        "freq_max":          args.freq_max,
-        "flowrate_min":      args.flowrate_min,
-        "flowrate_max":      args.flowrate_max,
-        "flowrate_cut":      args.flowrate_cut,
-        "SPL_db_min":        args.power_SPL_db_min,
-        "SPL_db_max":        args.power_SPL_db_max,
-        "ramp_slope":        args.ramp_slope,
-        "ramp_offset":       args.ramp_offset,
-        "plots_xaxis_var":   args.plots_xaxis_variable,
-        "dynamic_viscosity": args.dynamic_viscosity,
-        "density":           args.density,
-        "pressure_ref":      args.pressure_ref,
+        "cutoff_db":              args.cutoff_db,
+        "activity_threshold_db":  args.activity_threshold_db,
+        "freq_low":               args.freq_low,
+        "freq_mid":               args.freq_mid,
+        "freq_max":               args.freq_max,
+        "flowrate_min":           args.flowrate_min,
+        "flowrate_max":           args.flowrate_max,
+        "flowrate_cut":           args.flowrate_cut,
+        "SPL_db_min":             args.power_SPL_db_min,
+        "SPL_db_max":             args.power_SPL_db_max,
+        "ramp_slope":             args.ramp_slope,
+        "ramp_offset":            args.ramp_offset,
+        "plots_xaxis_var":        args.plots_xaxis_variable,
+        "dynamic_viscosity":      args.dynamic_viscosity,
+        "density":                args.density,
+        "pressure_ref":           args.pressure_ref,
     }
 
     # Load mesh
