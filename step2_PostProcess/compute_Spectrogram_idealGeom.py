@@ -484,7 +484,7 @@ def extract_wall_points_perROI_idealGeom(surf_mesh: pv.PolyData, x_lo: float, x_
 
 # ---------------------------------------- Compute Spectrograms -----------------------------------------------------
 
-def calculate_mean_spectrogram(var_name, var_array, STFT_params):
+def calculate_mean_spectrogram(var_name, var_array, STFT_params, pressure_ref):
     """
     Compute an average spectrogram (in dB) based on the given array for the variable of interest with configurable STFT parameters.
 
@@ -537,20 +537,24 @@ def calculate_mean_spectrogram(var_name, var_array, STFT_params):
         
     # Define the reference value for normalizing the power to obtain dB scales
     if var_name == 'wallpressure':
-        power_ref = (2e-5)**2 
+        power_ref = pressure_ref**2 
     else:
         power_ref = np.mean(power_avg) 
 
     # Convert power to dB scale
     power_avg_db = 10.0 * np.log10(power_avg / power_ref)
+    
+    # To fix the array dimensions
+    power_avg    = np.squeeze(power_avg)
     power_avg_db = np.squeeze(power_avg_db)
 
     if pad_mode in ['cycle', 'even', 'odd']:
         bins = bins - bins[0]
 
 
-    # Remove last frame to keep edges clean    
+    # Remove last frame to keep edges clean
     power_avg_db = power_avg_db[:,:-1]
+    power_avg    = power_avg[:,:-1]
     bins = bins[:-1]
 
 
@@ -593,48 +597,59 @@ def filter_raw_spectrogram(spectrogram_data, spectral_analysis_params):
     """
 
     # Unpack parameters
-    cutoff_db   = spectral_analysis_params.get("cutoff_db")
-    freq_max    = spectral_analysis_params.get("freq_max")
-    flowrate_min       = spectral_analysis_params.get("flowrate_min")
-    flowrate_max       = spectral_analysis_params.get("flowrate_max")
-    ramp_slope  = spectral_analysis_params.get("ramp_slope")
-    ramp_offset = spectral_analysis_params.get("ramp_offset")
+    cutoff_db    = spectral_analysis_params.get("cutoff_db")
+    freq_max     = spectral_analysis_params.get("freq_max")
+    flowrate_min = spectral_analysis_params.get("flowrate_min")
+    flowrate_max = spectral_analysis_params.get("flowrate_max")
+    ramp_slope   = spectral_analysis_params.get("ramp_slope")
+    ramp_offset  = spectral_analysis_params.get("ramp_offset")
+    pressure_ref = spectral_analysis_params.get("pressure_ref", 2e-5)
+    power_ref    = pressure_ref**2
 
-    freqs        = spectrogram_data['freqs']
-    bins         = spectrogram_data['bins']
-    power_avg_dB = spectrogram_data['power_avg_dB']
+    freqs            = spectrogram_data['freqs']
+    bins             = spectrogram_data['bins']
+    power_avg_dB     = spectrogram_data['power_avg_dB']
+    power_avg_linear = spectrogram_data['power_avg_linear']
 
     # Build masks
-    bins_Q    = ramp_slope * bins + ramp_offset    # Q_inlet = ramp_slope * t + ramp_offset
-    mask_Q    = (bins_Q >= flowrate_min) & (bins_Q <= flowrate_max)
     mask_freq = freqs <= freq_max
+
+    if flowrate_min is not None and flowrate_max is not None:
+        bins_Q  = ramp_slope * bins + ramp_offset
+        mask_Q  = (bins_Q >= flowrate_min) & (bins_Q <= flowrate_max)
+    else:
+        mask_Q  = np.ones(len(bins), dtype=bool)  # keep all time bins
+
     
     # Apply both masks simultaneously
-    power_filt = power_avg_dB[np.ix_(mask_freq, mask_Q)]
+    power_filt_dB     = power_avg_dB[np.ix_(mask_freq, mask_Q)]
+    power_filt_linear = power_avg_linear[np.ix_(mask_freq, mask_Q)]
 
     # Clamp values below the dB floor (skip if cutoff_db not set)
     if cutoff_db is not None:
-        power_filt[power_filt < cutoff_db] = cutoff_db
+        linear_floor = 10.0**(cutoff_db/10.0) * power_ref
+        power_filt_dB[power_filt_dB < cutoff_db] = cutoff_db
+        power_filt_linear[power_filt_linear < linear_floor] = linear_floor
 
 
     # Save the filtered fields to a similar structure as raw spectrogram
     spec_filt = dict(spectrogram_data)   # shallow copy
 
-    spec_filt['freqs']        = freqs[mask_freq]
-    spec_filt['bins']         = bins[mask_Q]
-    spec_filt['power_avg_dB'] = power_filt
-    #spec_filt['power_avg_linear'] = spectrogram_data['power_avg_linear'][:, analysis_mask]
+    spec_filt['freqs']            = freqs[mask_freq]
+    spec_filt['bins']             = bins[mask_Q]
+    spec_filt['power_avg_dB']     = power_filt_dB
+    spec_filt['power_avg_linear'] = power_filt_linear
 
     return spec_filt
 
 
-def extract_metrics_from_spectrogram_column(freqs, spec_col_dB, f_low, f_mid, f_max, cutoff_db):
+def extract_metrics_from_spectrogram_column(freqs, spec_col_linear, spec_col_dB, f_low, f_mid, f_max):
     """
     Compute simple metrics for one spectrogram column (one time).
-    spec_col_dB: 1D array (n_freq,) in dB.
-    f_low:       low frequency threshold in Hz (default = 100 Hz).
-    f_mid:       mid frequency threshold in Hz (default = 1000 Hz).
-    f_max:       max frequency threshold in Hz (default = 5000 Hz).
+    spec_col_dB:     1D array of averaged power (n_freq,) in dB.
+    f_low:           low frequency threshold in Hz (default = 100 Hz).
+    f_mid:           mid frequency threshold in Hz (default = 1000 Hz).
+    f_max:           max frequency threshold in Hz (default = 3000 Hz).
     
     Returns a dictionary of metrics for each column based on the 3 frequency bands (lowFreq_band: 0-f_low / midFreq_band: f_low-f_mid / highFreq_band: f_mid-f_max)
     - mean_power_lowFreq: Average acoustic power below low frequency f_low.
@@ -643,23 +658,34 @@ def extract_metrics_from_spectrogram_column(freqs, spec_col_dB, f_low, f_mid, f_
     - centroid_freq: Spectral centroid defined as the center of mass of the spectral power in Hz.
     """
     
+    spec_col_linear = 10.0**(spec_col_dB/10.0)
+
     # Create a mask for each frequency band
     mask_lowFreq  = freqs < f_low
     mask_midFreq  = (freqs >= f_low) & (freqs < f_mid)
     mask_highFreq = (freqs >= f_mid) & (freqs < f_max)
     
     # Filter the spectrogram for each frequency band
-    spec_lowFreq  = spec_col_dB[mask_lowFreq]
-    spec_midFreq  = spec_col_dB[mask_midFreq]
-    spec_highFreq = spec_col_dB[mask_highFreq]
+    # spec_lowFreq  = spec_col_dB[mask_lowFreq]
+    # spec_midFreq  = spec_col_dB[mask_midFreq]
+    # spec_highFreq = spec_col_dB[mask_highFreq]
+
+    spec_lowFreq  = spec_col_linear[mask_lowFreq]
+    spec_midFreq  = spec_col_linear[mask_midFreq]
+    spec_highFreq = spec_col_linear[mask_highFreq]
 
     # Compute the basic spectral metrics:
 
     # Compute average power for each frequency band
     # Note: it is better to perform averaging in linear space and convert back to dB but this doesn't give good results for my cases
-    mean_power_lowFreq  = np.mean(spec_lowFreq)   #10 * np.log10(np.mean(10**(spec_lowFreq/10))) 
-    mean_power_midFreq  = np.mean(spec_midFreq)
-    mean_power_highFreq = np.mean(spec_highFreq)
+    # mean_power_lowFreq  = np.mean(spec_lowFreq)   #10 * np.log10(np.mean(10**(spec_lowFreq/10))) 
+    # mean_power_midFreq  = np.mean(spec_midFreq)
+    # mean_power_highFreq = np.mean(spec_highFreq)
+
+    mean_power_lowFreq  = 10 * np.log10(np.mean(spec_lowFreq))
+    mean_power_midFreq  = 10 * np.log10(np.mean(spec_midFreq))
+    mean_power_highFreq = 10 * np.log10(np.mean(spec_highFreq))
+
     
     """
     # Compute fraction of frequencies with power > 80dB
@@ -682,11 +708,16 @@ def extract_metrics_from_spectrogram_column(freqs, spec_col_dB, f_low, f_mid, f_
     """
 
     # Compute spectral centroid (center of mass of spectrum)
-    spec_col_linear = 10.0**(spec_col_dB/10.0)
-    mask_signal_above0 = spec_col_dB > cutoff_db  # Creating a mask for bins above noise --> signal above 0dB (and not =0dB) to avoid getting 10^0
-    
-    centroid_freq = np.sum(freqs[mask_signal_above0] * spec_col_linear[mask_signal_above0]) / np.sum(spec_col_linear[mask_signal_above0])
-    #centroid_freq = np.sum(freqs * spec_col_linear) / np.sum(spec_col_linear)
+    epsilon = 1e-10 # tiny float for regularization
+
+    centroid_numerator   = np.sum(freqs * spec_col_linear)
+    centroid_denominator = np.sum(spec_col_linear)
+
+    print(f"c_num = {centroid_numerator}, c_den = {centroid_denominator}")
+    centroid_freq = centroid_numerator/(centroid_denominator+epsilon)
+
+    #centroid_freq = np.sum(freqs[mask_signal_above0] * spec_col_lin[mask_signal_above0]) / np.sum(spec_col_lin[mask_signal_above0])
+    #centroid_freq = np.sum(freqs * spec_col_lin) / np.sum(spec_col_lin)
 
     spec_col_metrics = dict(mean_power_lowFreq  = mean_power_lowFreq,
                             mean_power_midFreq  = mean_power_midFreq,
@@ -721,9 +752,11 @@ def classify_spectrogram_phases(spectrogram_data, spectral_analysis_params):
     ramp_offset = spectral_analysis_params.get("ramp_offset")
     cutoff_db   = spectral_analysis_params.get("cutoff_db")
 
-    bins    = spectrogram_data['bins']
-    freqs   = spectrogram_data['freqs']
-    spec_dB = spectrogram_data['power_avg_dB']
+    bins        = spectrogram_data['bins']
+    freqs       = spectrogram_data['freqs']
+    spec_dB     = spectrogram_data['power_avg_dB']
+    spec_linear = spectrogram_data['power_avg_linear']
+
 
     bins_Q = ramp_slope * bins + ramp_offset
     n_cols = spec_dB.shape[1]  # total number of columns of spectrogram (#times)
@@ -734,7 +767,7 @@ def classify_spectrogram_phases(spectrogram_data, spectral_analysis_params):
 
     # Loop over each frame (column) and calculate spectral metrics for it
     for col in range(n_cols):
-        metrics_column = extract_metrics_from_spectrogram_column(freqs, spec_dB[:, col], f_low, f_mid, f_max, cutoff_db)
+        metrics_column = extract_metrics_from_spectrogram_column(freqs, spec_linear[:, col], spec_dB[:, col], f_low, f_mid, f_max)
         
         # Append the metrics for each column to the overall metrics array
         for key, value in metrics_column.items():
@@ -805,8 +838,8 @@ def prepare_plot_xaxis(spectrogram_data, Q_phases, spectral_analysis_params, pip
 
     else:
         x_vals   = bins
-        x_min    = 1
-        x_cut    = 4
+        x_min    = 2
+        x_cut    = 3.9
         x_phases = Q_phases
         x_label  = "Time (s)"
 
@@ -850,7 +883,7 @@ def plot_spectrogram_and_metrics(output_folder_imgs, case_name, spectrogram_data
     spectrogram.set_clim(analysis_params['SPL_db_min'], analysis_params['SPL_db_max'])
 
     ax[0].set_ylabel('Frequency (Hz)',   fontweight='bold', fontsize=font_size, labelpad=10)
-    ax[0].set_ylim([0, 2000]) #analysis_params['freq_max']])
+    #ax[0].set_ylim([0, 2000]) #analysis_params['freq_max']])
 
     # Adding the colorbar
     cbar = fig.colorbar(spectrogram, ax=ax[0], orientation='vertical') #pad=0.5
@@ -862,7 +895,7 @@ def plot_spectrogram_and_metrics(output_folder_imgs, case_name, spectrogram_data
     ax[1].plot(x_vals, spectral_metrics['mean_power_midFreq'],  label='mid-freq',  linewidth = 4, color='tab:blue') #deepskyblue
     ax[1].plot(x_vals, spectral_metrics['mean_power_highFreq'], label='high-freq', linewidth = 4, color='tab:red') #'mediumblue'
 
-    ax[1].set_ylim([-1, analysis_params['SPL_db_max']])
+    #ax[1].set_ylim([-20, analysis_params['SPL_db_max']])
     ax[1].set_ylabel('Mean SPL power (dB)', fontweight='bold', labelpad=20, fontsize=font_size)
     ax[1].legend(loc = 'upper left', fontsize=font_size)
 
@@ -1005,9 +1038,10 @@ def make_spectrogram_sweep_video(
             continue
 
         spec_data = calculate_mean_spectrogram(
-            var_name    = "wallpressure",
-            var_array   = wall_pressure[pids, :],
-            STFT_params = stft_params,
+            var_name     = "wallpressure",
+            var_array    = wall_pressure[pids, :],
+            STFT_params  = stft_params,
+            pressure_ref = spectral_analysis_params['pressure_ref'],
         )
         spec_filt = filter_raw_spectrogram(spec_data, spectral_analysis_params)
 
@@ -1141,9 +1175,10 @@ def compute_and_save_spectrogram_perROI_for_idealGeom(
     spectrogram_title = f"{case_name}_win{window_length}_region{shortname}"
 
     spectrogram_data = calculate_mean_spectrogram(
-        var_name    = "wallpressure",
-        var_array   = wall_pressure_region,
-        STFT_params = STFT_params)
+        var_name     = "wallpressure",
+        var_array    = wall_pressure_region,
+        STFT_params  = STFT_params,
+        pressure_ref = spectral_analysis_params['pressure_ref'])
 
     np.savez(output_folder_files / f"{spectrogram_title}.npz", spectrogram_data)
 
@@ -1194,11 +1229,12 @@ def parse_args():
 
     # Spectral analysis and visualization parameters
     ap.add_argument("--cutoff_db",           type=float, default=None,       help="Minimum dB floor for visualization (omit to disable clamping)")
+    ap.add_argument("--pressure_ref",        type=float, default=2e-5,       help="Reference pressure for SPL dB conversion [Pa] (default: 2e-5 Pa, standard acoustic reference)")
     ap.add_argument("--freq_low",            type=float, default=100,        help="Upper threshold for low-frequency band in Hz (default: 100 Hz)")
     ap.add_argument("--freq_mid",            type=float, default=1000,       help="Upper threshold for mid-frequency band in Hz (default: 1000 Hz)")
-    ap.add_argument("--freq_max",            type=float, default=5000,       help="Maximum frequency to filter spectrogram in Hz (default: 5000 Hz)")
-    ap.add_argument("--flowrate_min",        type=float, default=2.0,        help="Lower inlet flowrate limit for analysis window in mL/s (default: 2.0)")
-    ap.add_argument("--flowrate_max",        type=float, default=10.0,       help="Upper inlet flowrate limit for analysis window in mL/s (default: 10.0)")
+    ap.add_argument("--freq_max",            type=float, default=3000,       help="Maximum frequency to filter spectrogram in Hz (default: 5000 Hz)")
+    ap.add_argument("--flowrate_min",        type=float, default=None,        help="Lower inlet flowrate limit for analysis window in mL/s (default: 2.0)")
+    ap.add_argument("--flowrate_max",        type=float, default=None,       help="Upper inlet flowrate limit for analysis window in mL/s (default: 10.0)")
     ap.add_argument("--flowrate_cut",        type=float, default=8.0,        help="Upper inlet flowrate limit for figures in mL/s (default: 8.0)")
     ap.add_argument("--power_SPL_db_min",    type=float, default=0.0,       help="Lower SPL power limit for spectrogram colormap in dB (default: 20)")
     ap.add_argument("--power_SPL_db_max",    type=float, default=120.0,      help="Upper SPL power limit for spectrogram colormap in dB (default: 120)")
@@ -1260,6 +1296,7 @@ def main():
         "plots_xaxis_var":   args.plots_xaxis_variable,
         "dynamic_viscosity": args.dynamic_viscosity,
         "density":           args.density,
+        "pressure_ref":      args.pressure_ref,
     }
 
     # Load mesh
@@ -1293,7 +1330,23 @@ def main():
 
     print("=" * 200 + "\n")
 
-    
+    print("\n[params] STFT parameters:")
+    for k, v in short_time_fourier_params.items():
+        print(f"         {k:<30} = {v}")
+
+    print("\n[params] Spectral analysis parameters:")
+    for k, v in spectral_analysis_params.items():
+        print(f"         {k:<30} = {v}")
+
+    print("\n[params] Misc:")
+    print(f"         {'density':<30} = {args.density}")
+    print(f"         {'period_seconds':<30} = {args.period_seconds}")
+    print(f"         {'n_process':<30} = {args.n_process}")
+    print(f"         {'spec_quantity':<30} = {args.spec_quantity}")
+    print(f"         {'spec_regions_csv':<30} = {args.spec_regions_csv}")
+
+    print("\n" + "=" * 200 + "\n")
+
     # Reading the input files for quantity used to generate spectrograms
     input_path = Path(input_folder)
 
