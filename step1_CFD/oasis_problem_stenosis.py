@@ -928,7 +928,7 @@ def temporal_hook(u_, p_, p, q_, V, mesh, tstep, compute_flux,
 
     # ---------------------------------- Saving ----------------------------------------
     # If save_first_cycle is True it saves every cycle; otherwise skip cycle 0 and saves everything afterwards
-    should_save = save_first_cycle or (current_cycle > 1)
+    should_save = save_first_cycle or (current_cycle > 0)
     if should_save and tstep % save_freq == 0:
         h5stdio.Save(current_cycle, t, tstep, Q_ins, Q_outs, NS_parameters, 'Step-%06d' % tstep, q_)
         if mpi_rank == 0:
