@@ -652,10 +652,10 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
     # 1. Inlet BCs
     inlet_ids_count = len(inlet_ids)
+    inlet_bc = NS_parameters['inlet_BC_type']
 
     # Printing info to the log
     if mpi_rank == 0:
-        inlet_bc = NS_parameters['inlet_BC_type']
         if NS_parameters['noise_y'] or NS_parameters['noise_z']:
             print(f'Inlet BC type is {inlet_bc} and NOISY (noise_y={NS_parameters["noise_y"]}, noise_z={NS_parameters["noise_z"]}, sigma={NS_parameters["noise_sigma"]})\n')
         else:
@@ -705,7 +705,8 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
             inlet_velocity = poiseuille_inlet_velocity_xaxis(mesh, ds_inlet, Q_inflow)
 
         else:
-            if mpi_rank == 0: print (f'<inlet_BC_type> not recognized. Choose from: [pulsatile, ramp, constant].')
+            raise ValueError(f'inlet_BC_type not recognized: {inlet_bc!r}. Choose from: [pulsatile, ramp, constant].')
+
        
         inlets.append(inlet_velocity)
         bci = [DirichletBC(V, velocity_component, boundary_markers, inlet_ids[i]) for velocity_component in inlet_velocity]
@@ -759,42 +760,38 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
     # 3. Outlet BCs
     outlet_ids_count = len(outlet_ids)
-    bc_p = []
     outlet_bc = NS_parameters['outlet_BC_type']
+    bc_p = []
 
-    # For printing to log
     if mpi_rank == 0:
-        if outlet_bc == 'area_ratio':
-            print(f'Outlet BCs on boundaries: {outlet_ids}')
-            print("    outlet_id    mass_flow_ratio      cells")
-        elif outlet_bc == 'zero':
-            print(f'Outlet BCs: zero-pressure on boundaries {outlet_ids}')
-        else:
-            print(f'<outlet_BC_type> not recognized. Choose from: [area_ratio, zero].')
-    
+        print(f'Outlet BC type is {outlet_bc}:')
+
     #Loop over outlets
     for i, ind in enumerate(outlet_ids):
         tmp_a, tmp_c, tmp_r, tmp_n = Womersley.compute_boundary_geometry_acrn(mesh, dS[outlet_ids[i]], normals)
         inout_area[ind] = tmp_a
         if mpi_rank == 0:
             secondstr += "\nO %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( ind, tuple2str(tmp_c), tuple2str(tmp_n), tmp_r, tmp_a)
+        
         if outlet_bc == 'area_ratio':
             if NS_parameters['restart_folder']:
                 p_initial = assemble(p_*dS[ind]) / inout_area[ind]
             else:
                 p_initial = area_ratio[i]
         elif outlet_bc == 'zero':
-            p_initial = 0
+            p_initial = 0.0
         else:
-            print(f'<outlet_BC_type> not recognized. Choose from: [area_ratio, zero].')
+            raise ValueError(f'Outlet_BC_type not recognized: {outlet_bc!r}. Choose from: [area_ratio, zero].')
 
         outflow = Expression("p", p=p_initial, degree=pressure_degree)
         bc = DirichletBC(Q, outflow, boundary_markers, ind)
         bc_p.append(bc)
         NS_expressions[ind] = outflow
-        count  = len(bc.get_boundary_values())
-
-        #if mpi_rank == 0: print(' '*8, '%4d    %14.12f    %8d'%(ind, p_initial, count))
+        
+        # For printing to log
+        if mpi_rank == 0:
+            count  = len(bc.get_boundary_values())
+            print("    Outlet %2d:  BC type = %-12s  p_initial = %10.6f   cells = %d" % (ind, outlet_bc, p_initial, count))
 
     if mpi_rank == 0: print(secondstr)
 

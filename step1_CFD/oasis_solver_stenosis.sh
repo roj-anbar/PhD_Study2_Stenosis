@@ -119,6 +119,7 @@ echo "Number of cores:                ${NP}"
 echo "Number of cycles:               ${cycles}"
 echo "Timesteps per cycle:            ${timesteps_per_cycle}"
 echo "Inlet BC type:                  ${inlet_BC_type}"
+echo "Outlet BC type:                 ${outlet_BC_type}"
 echo "Save frequency:                 ${save_frequency}"
 echo "Save first cycle:               ${save_first_cycle}"
 echo "--------------------------------------------------------------------------------"
@@ -150,6 +151,7 @@ cat > "./logs/${casename_full}_run_params.json" << EOF
   "density_kgm3": ${density_kgm3},
   "uOrder": ${uOrder},
   "inlet_BC_type": "${inlet_BC_type}",
+  "outlet_BC_type": "${outlet_BC_type}",
   "ramp_slope_mLs2": ${ramp_slope:-2},
   "ramp_offset_mLs": ${ramp_offset:-1},
   "inflowrate_constant_mLs": ${inflowrate_constant_mLs:-5},
@@ -182,6 +184,7 @@ apptainer exec \
   density_kgm3=$density_kgm3 \
   uOrder=$uOrder \
   inlet_BC_type=$inlet_BC_type \
+  outlet_BC_type=$outlet_BC_type \
   ramp_slope=${ramp_slope:-2} \
   ramp_offset=${ramp_offset:-1} \
   inflowrate_constant_mLs=${inflowrate_constant_mLs:-5} \
