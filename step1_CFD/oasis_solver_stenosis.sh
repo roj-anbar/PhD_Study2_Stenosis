@@ -173,7 +173,7 @@ echo "[run_params] Written to ./logs/${casename_full}_run_params.json"
 apptainer exec \
   --env HYDRA_LAUNCHER=fork \
   $BIND_OPTS ~/containers/fenics-legacy/fenics-oasis.sif \
-  mpirun -n $NP oasis NSfracStep problem=oasis_problem_stenosis \
+  mpirun -n $NP --map-by core --bind-to core oasis NSfracStep problem=oasis_problem_stenosis \
   mesh_name=$casename \
   cycles=$cycles \
   period=$period \
