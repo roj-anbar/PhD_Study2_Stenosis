@@ -155,8 +155,8 @@ cat > "./logs/${casename_full}_run_params.json" << EOF
   "ramp_slope_mLs2": ${ramp_slope:-2},
   "ramp_offset_mLs": ${ramp_offset:-1},
   "inflowrate_constant_mLs": ${inflowrate_constant_mLs:-5},
-  "noise_y"=${noise_y:-False} \
-  "noise_z"=${noise_z:-False} \
+  "noise_y": ${noise_y:-False},
+  "noise_z": ${noise_z:-False},
   "num_cores": ${NP},
   "slurm_job_id": "${SLURM_JOB_ID}",
   "slurm_job_name": "${SLURM_JOB_NAME}",

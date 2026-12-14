@@ -29,7 +29,7 @@
 #   - save_frequency       : save output every N steps
 #   - checkpoint           : write restart checkpoint every N steps
 #   - inlet_BC_type        : type of inlet boundary condition --> choose from: {'pulsatile', 'ramp', 'constant'} (default is 'pulsatile')
-#   - outlet_BC_type       : type of outlet boundary condition --> choose from: {'area_ratio', 'zero'} (default is 'zero')
+#   - outlet_BC_type       : type of outlet boundary condition --> choose from: {'areaRatio', 'zero'} (default is 'zero')
 #
 # OPTIONAL:
 #   - restart_folder           : path to a previous results folder to restart from
@@ -390,7 +390,7 @@ def problem_parameters(commandline_kwargs, NS_parameters, **NS_namespace):
 
             # Boundary conditions params
             inlet_BC_type             = get_cmdarg(commandline_kwargs, 'inlet_BC_type', 'pulsatile'),       # choose from 'ramp', 'pulsatile', 'constant', 'custom'
-            outlet_BC_type            = get_cmdarg(commandline_kwargs, 'outlet_BC_type', 'zero'),           # choose from 'area_ratio', 'zero'
+            outlet_BC_type            = get_cmdarg(commandline_kwargs, 'outlet_BC_type', 'zero'),           # choose from 'areaRatio', 'zero'
             Qin_constant_mLs          = get_cmdarg(commandline_kwargs, 'inflowrate_constant_mLs', 5.0),     # constant inflow rate, used when inlet_BC_type='constant' [mL/s]
             ramp_slope                = get_cmdarg(commandline_kwargs, 'ramp_slope',  2.0),                 # slope of inflow ramp, used when inlet_BC_type='ramp'
             ramp_offset               = get_cmdarg(commandline_kwargs, 'ramp_offset', 2.0),                 # offset of inflow ramp, used when inlet_BC_type='ramp'
@@ -634,10 +634,9 @@ def gaussian_inlet_noise(tstep, sigma, noise_y=True, noise_z=True):
 
 
 # Create Boundary conditions
-def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain_data, 
-               dS, normals, results_folder, mesh_path, nu,
-               inlet_ids, outlet_ids, velocity_degree, pressure_degree, no_of_cycles,
-               T, flat_profile_at_intlet_bc, **NS_namespace):
+def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain_data, dS, normals,
+               results_folder, mesh_path, nu, inlet_ids, outlet_ids, velocity_degree, pressure_degree,
+               no_of_cycles, T, flat_profile_at_intlet_bc, **NS_namespace):
 
     print_section_header('Inspecting boundaries and making boundary conditions:')
 
@@ -671,10 +670,12 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         else:
             firststr = '    %8s    %6s' % ('inlet_id', 'cells')
         secondstr = 'Inlets & Outlets Information\n'+'  id   %-45s  %-45s   %-12s   %-12s'%('center','normal','radius','area')
-  
+    
+    # Initialize
     inlets = []
     inout_area = {}
     bc_inlet_u = [[],[],[]]
+    bc_p = []
 
     # Loop over inlets
     for i in range(inlet_ids_count):
@@ -705,7 +706,7 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
             inlet_velocity = poiseuille_inlet_velocity_xaxis(mesh, ds_inlet, Q_inflow)
 
         else:
-            raise ValueError(f'inlet_BC_type not recognized: {inlet_bc!r}. Choose from: [pulsatile, ramp, constant].')
+            raise ValueError(f'inlet_BC_type not recognized: {inlet_bc}. Choose from: [pulsatile, ramp, constant].')
 
        
         inlets.append(inlet_velocity)
@@ -761,7 +762,6 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
     # 3. Outlet BCs
     outlet_ids_count = len(outlet_ids)
     outlet_bc = NS_parameters['outlet_BC_type']
-    bc_p = []
 
     if mpi_rank == 0:
         print(f'Outlet BC type is {outlet_bc}:')
@@ -773,28 +773,40 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         if mpi_rank == 0:
             secondstr += "\nO %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( ind, tuple2str(tmp_c), tuple2str(tmp_n), tmp_r, tmp_a)
         
-        if outlet_bc == 'area_ratio':
-            if NS_parameters['restart_folder']:
-                p_initial = assemble(p_*dS[ind]) / inout_area[ind]
-            else:
-                p_initial = area_ratio[i]
-        elif outlet_bc == 'zero':
-            p_initial = 0.0
-        else:
-            raise ValueError(f'Outlet_BC_type not recognized: {outlet_bc!r}. Choose from: [area_ratio, zero].')
+        # if outlet_bc == 'areaRatio':
+        #     if NS_parameters.get('restart_folder'):
+        #         p_initial = assemble(p_*dS[ind]) / inout_area[ind]
+        #     else:
+        #         p_initial = area_ratio[i]
+        # elif outlet_bc == 'zero':
+        #     p_initial = 0.0
+        #     print("I'm here ....")
+        # else:
+        #     raise ValueError(f'Outlet_BC_type not recognized: {outlet_bc}. Choose from: [areaRatio, zero].')
+
+        print("I'm here ....")
+        p_initial = 0
+        
 
         outflow = Expression("p", p=p_initial, degree=pressure_degree)
         bc = DirichletBC(Q, outflow, boundary_markers, ind)
         bc_p.append(bc)
         NS_expressions[ind] = outflow
+        count = len(bc.get_boundary_values())
         
-        # For printing to log
+        # Accumulate for printing to log
         if mpi_rank == 0:
-            count  = len(bc.get_boundary_values())
             print("    Outlet %2d:  BC type = %-12s  p_initial = %10.6f   cells = %d" % (ind, outlet_bc, p_initial, count))
 
     if mpi_rank == 0: print(secondstr)
+    
 
+    # if mpi_rank == 0:
+    #     print(firststr)
+    #     print()
+    #     print(outletstr)
+    #     print()
+    #     print(secondstr)
     print_section_footer(132)
 
     # Return boundary conditions in dictionary
