@@ -684,14 +684,14 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
         # Obtain inlet params
         waveform_filename = waveform_tags[i].split(':')[-1]
-        tmp_a, tmp_c, tmp_r, tmp_n = Womersley.compute_boundary_geometry_acrn(mesh, dS[inlet_ids[i]], normals)
+        inlet_area_i, inlet_center_i, inlet_radius_i, inlet_normal_i = Womersley.compute_boundary_geometry_acrn(mesh, dS[inlet_ids[i]], normals)
         
         # Create the inlet flow based on the flow type given by user:
 
         # Option1: Pulsatile Womersley
         if inlet_bc == 'pulsatile': #if waveform_filename[0:3] == 'FC_':
-            #if mpi_rank == 0: print ('- loading inflow wave form:', waveform_filename)
-            inlet_velocity = Womersley.make_womersley_bcs_2(NS_namespace["period"], Q_means[i], waveform_filename, mesh, nu, tmp_a, tmp_c, tmp_r, tmp_n, velocity_degree, flat_profile_at_intlet_bc)
+            if mpi_rank == 0: print ('Loading inflow waveform from:', waveform_filename)
+            inlet_velocity = Womersley.make_womersley_bcs_2(NS_namespace["period"], Q_means[i], waveform_filename, mesh, nu, inlet_area_i, inlet_center_i, inlet_radius_i, inlet_normal_i, velocity_degree, flat_profile_at_intlet_bc)
 
         # Option2: Ramp inflow (linearly increasing)
         elif inlet_bc == 'ramp':
@@ -714,7 +714,7 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         for j in range(3): bc_inlet_u[j].append(bci[j])
 
         count = len( bci[0].get_boundary_values() )
-        inout_area[inlet_ids[i]] = tmp_a
+        inout_area[inlet_ids[i]] = inlet_area_i
         
         # For printing to log
         if mpi_rank == 0:
@@ -726,7 +726,7 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
                 firststr += "\n    %8d    %14g    %6d" % (inlet_ids[i], NS_parameters['Qin_constant_mLs'], count)
             else:
                 firststr += "\n    %8d    %6d" % (inlet_ids[i], count)
-            secondstr += "\nI %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( inlet_ids[i], tuple2str(tmp_c), tuple2str(tmp_n), tmp_r, tmp_a)
+            secondstr += "\nI %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( inlet_ids[i], tuple2str(inlet_center_i), tuple2str(inlet_normal_i), inlet_radius_i, inlet_area_i)
 
     NS_expressions["inlet"] = inlets
 
@@ -739,9 +739,6 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
     #     for inlet in NS_expressions["inlet"]:
     #         #for uc in inlet: uc.t = t
     #         inlet[0].t = t  # only expr_x carries the time parameter; inlet[1], inlet[2] are Constant(0)
-
-
-    if mpi_rank == 0: print(firststr)
 
 
     # 2. Wall BCs
@@ -765,28 +762,28 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
     if mpi_rank == 0:
         print(f'Outlet BC type is {outlet_bc}:')
+        if outlet_bc == "areaRatio":
+            outletstr = f'Outlet BCs on boundaries: {outlet_ids}\n'
+            outletstr += '    %8s    %14s    %6s' % ('outlet_id', 'mass_flow_ratio', 'cells')
+        elif outlet_bc == "zero":
+            outletstr = f'Outlet BCs is zero-pressure on boundaries {outlet_ids}'
+
 
     #Loop over outlets
     for i, ind in enumerate(outlet_ids):
-        tmp_a, tmp_c, tmp_r, tmp_n = Womersley.compute_boundary_geometry_acrn(mesh, dS[outlet_ids[i]], normals)
-        inout_area[ind] = tmp_a
-        if mpi_rank == 0:
-            secondstr += "\nO %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( ind, tuple2str(tmp_c), tuple2str(tmp_n), tmp_r, tmp_a)
-        
-        # if outlet_bc == 'areaRatio':
-        #     if NS_parameters.get('restart_folder'):
-        #         p_initial = assemble(p_*dS[ind]) / inout_area[ind]
-        #     else:
-        #         p_initial = area_ratio[i]
-        # elif outlet_bc == 'zero':
-        #     p_initial = 0.0
-        #     print("I'm here ....")
-        # else:
-        #     raise ValueError(f'Outlet_BC_type not recognized: {outlet_bc}. Choose from: [areaRatio, zero].')
+        outlet_area_i, outlet_center_i, outlet_radius_i, outlet_normal_i = Womersley.compute_boundary_geometry_acrn(mesh, dS[outlet_ids[i]], normals)
+        inout_area[ind] = outlet_area_i
 
-        print("I'm here ....")
-        p_initial = 0
-        
+        #Option 1:
+        if outlet_bc == 'areaRatio':
+            if NS_parameters.get('restart_folder'):
+                p_initial = assemble(p_*dS[ind]) / inout_area[ind]
+            else:
+                p_initial = area_ratio[i]
+        elif outlet_bc == 'zero':
+            p_initial = 0.0
+        else:
+            raise ValueError(f'Outlet_BC_type not recognized: {outlet_bc}. Choose from: [areaRatio, zero].')
 
         outflow = Expression("p", p=p_initial, degree=pressure_degree)
         bc = DirichletBC(Q, outflow, boundary_markers, ind)
@@ -796,17 +793,15 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         
         # Accumulate for printing to log
         if mpi_rank == 0:
-            print("    Outlet %2d:  BC type = %-12s  p_initial = %10.6f   cells = %d" % (ind, outlet_bc, p_initial, count))
+            secondstr += "\nO %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( ind, tuple2str(outlet_center_i), tuple2str(outlet_normal_i), outlet_radius_i, outlet_area_i)
+            outletstr += "\n    Outlet %2d:  BC type = %-12s  p_initial = %10.6f   cells = %d" % (ind, outlet_bc, p_initial, count)
 
-    if mpi_rank == 0: print(secondstr)
-    
-
-    # if mpi_rank == 0:
-    #     print(firststr)
-    #     print()
-    #     print(outletstr)
-    #     print()
-    #     print(secondstr)
+    if mpi_rank == 0:
+        print(firststr)
+        print()
+        print(outletstr)
+        print()
+        print(secondstr)
     print_section_footer(132)
 
     # Return boundary conditions in dictionary
