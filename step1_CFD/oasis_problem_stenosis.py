@@ -660,7 +660,7 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         else:
             print(f'Inlet BC type is {inlet_bc} and CLEAN (no Gaussian noise)\n')
 
-        print(f'Inlet BCs on boundaries:{inlet_ids}')
+        print(f'Inlet BCs on boundaries: {inlet_ids}')
         if inlet_bc == 'pulsatile':
             firststr = '    %8s    %-12s    %10s    %15s    %6s' % ('inlet_id', 'wave_form', 'period(ms)', 'flowrate(mL/s)', 'cells')
         elif inlet_bc == 'ramp':
@@ -669,7 +669,7 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
             firststr = '    %8s    %14s    %6s' % ('inlet_id', 'Q_target(mL/s)', 'cells')
         else:
             firststr = '    %8s    %6s' % ('inlet_id', 'cells')
-        secondstr = 'Inlets & Outlets Information\n'+'  id   %-45s  %-45s   %-12s   %-12s'%('center','normal','radius','area')
+        secondstr = 'Inlets & Outlets Information\n' + '%-10s   %-45s  %-45s   %-12s   %-12s' % ('type/id', 'center', 'normal', 'radius', 'area')
     
     # Initialize
     inlets = []
@@ -726,7 +726,7 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
                 firststr += "\n    %8d    %14g    %6d" % (inlet_ids[i], NS_parameters['Qin_constant_mLs'], count)
             else:
                 firststr += "\n    %8d    %6d" % (inlet_ids[i], count)
-            secondstr += "\nI %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( inlet_ids[i], tuple2str(inlet_center_i), tuple2str(inlet_normal_i), inlet_radius_i, inlet_area_i)
+            secondstr += "\nI %8d   %-45s  %-45s   %-12.10f   %-12.10f"%( inlet_ids[i], tuple2str(inlet_center_i), tuple2str(inlet_normal_i), inlet_radius_i, inlet_area_i)
 
     NS_expressions["inlet"] = inlets
 
@@ -757,16 +757,13 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
 
 
     # 3. Outlet BCs
-    outlet_ids_count = len(outlet_ids)
     outlet_bc = NS_parameters['outlet_BC_type']
 
+    # For printing to log
     if mpi_rank == 0:
         print(f'Outlet BC type is {outlet_bc}:')
-        if outlet_bc == "areaRatio":
-            outletstr = f'Outlet BCs on boundaries: {outlet_ids}\n'
-            outletstr += '    %8s    %14s    %6s' % ('outlet_id', 'mass_flow_ratio', 'cells')
-        elif outlet_bc == "zero":
-            outletstr = f'Outlet BCs is zero-pressure on boundaries {outlet_ids}'
+        outletstr = f'Outlet BCs on boundaries: {outlet_ids}\n'
+        outletstr += '    %8s    %10s    %6s' % ('outlet_id', 'p_initial', 'cells')
 
 
     #Loop over outlets
@@ -774,12 +771,13 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         outlet_area_i, outlet_center_i, outlet_radius_i, outlet_normal_i = Womersley.compute_boundary_geometry_acrn(mesh, dS[outlet_ids[i]], normals)
         inout_area[ind] = outlet_area_i
 
-        #Option 1:
+        # Option 1: split flow based on ratio of areas
         if outlet_bc == 'areaRatio':
             if NS_parameters.get('restart_folder'):
                 p_initial = assemble(p_*dS[ind]) / inout_area[ind]
             else:
                 p_initial = area_ratio[i]
+        # Option 2: zero pressure at outlets
         elif outlet_bc == 'zero':
             p_initial = 0.0
         else:
@@ -793,8 +791,9 @@ def create_bcs(u_, p_, p_1, t, NS_expressions, V, Q, area_ratio, mesh, subdomain
         
         # Accumulate for printing to log
         if mpi_rank == 0:
-            secondstr += "\nO %2d   %-45s  %-45s   %-12.10f   %-12.10f"%( ind, tuple2str(outlet_center_i), tuple2str(outlet_normal_i), outlet_radius_i, outlet_area_i)
-            outletstr += "\n    Outlet %2d:  BC type = %-12s  p_initial = %10.6f   cells = %d" % (ind, outlet_bc, p_initial, count)
+            outletstr += "\n    %8d    %10.6f    %6d" % (ind, p_initial, count)
+            secondstr += "\nO %8d   %-45s  %-45s   %-12.10f   %-12.10f" % (ind, tuple2str(outlet_center_i), tuple2str(outlet_normal_i), outlet_radius_i, outlet_area_i)
+
 
     if mpi_rank == 0:
         print(firststr)
